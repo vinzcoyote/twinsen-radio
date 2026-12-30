@@ -13,8 +13,8 @@ android {
         applicationId = "net.mspanc.twinsenradio"
         minSdk = 26
         targetSdk = 36
-        versionCode = 11
-        versionName = "0.2.2"
+        versionCode = 12
+        versionName = "0.2.3"
     }
 
     buildTypes {
@@ -45,7 +45,7 @@ kotlin {
 }
 
 dependencies {
-    val media3 = "1.11.0"
+    val media3 = "1.11.2"
     implementation("androidx.media3:media3-exoplayer:$media3")
     implementation("androidx.media3:media3-exoplayer-hls:$media3")
     implementation("androidx.media3:media3-session:$media3")

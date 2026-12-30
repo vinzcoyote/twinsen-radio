@@ -203,7 +203,7 @@ class RadioService : MediaLibraryService() {
                 if (!this@RadioService::session.isInitialized) return@collect
                 Log.i(TAG, "Favourites changed (${favourites.size}) - refreshing buttons and nodes")
                 session.setCustomLayout(customLayout())
-                notifyBrowseNodesChanged(NODE_ROOT, NODE_ALL)
+                notifyBrowseNodesChanged(NODE_ROOT, NODE_ALL, NODE_SUGGESTED)
             }
         }
 
@@ -307,6 +307,9 @@ class RadioService : MediaLibraryService() {
 
             id?.let {
                 prefs.pushRecent(it)
+                if (id != previousId && this@RadioService::session.isInitialized) {
+                    session.notifyChildrenChanged(NODE_SUGGESTED, suggestedStations().size, null)
+                }
                 // Play count - the only sensible source for a "most listened"
                 // ordering, which after a few weeks of driving arranges the list
                 // better than anything we could come up with upfront.
@@ -841,11 +844,31 @@ class RadioService : MediaLibraryService() {
         Log.i(TAG, "notified ${controllers.size} controller(s) about ${nodes.joinToString()}")
     }
 
+    // Only recommend stations still visible in the current catalogue.
+    private fun suggestedStations(): List<Station> {
+        val stations = repo.all()
+        val byId = stations.associateBy { it.id }
+        val favourites = prefs.favourites
+        return (prefs.recent.mapNotNull { byId[it] } +
+            stations.filter { it.id in favourites } + stations)
+            .distinctBy { it.id }
+            .take(10)
+    }
+
+    private fun suggestedRoot(): MediaItem = MediaItem.Builder()
+        .setMediaId(NODE_SUGGESTED)
+        .setMediaMetadata(metadata.forFolder(
+            getString(net.mspanc.twinsenradio.R.string.root_title),
+            MediaMetadata.MEDIA_TYPE_FOLDER_RADIO_STATIONS
+        ))
+        .build()
+
     private fun browseNodeChildCount(parentId: String): Int = when {
         // Home = favourite stations + the single "All stations" entry.
         parentId == NODE_ROOT -> repo.favourites().size + 1
         parentId == NODE_FAVOURITES -> repo.favourites().size
         parentId == NODE_ALL -> repo.all().size
+        parentId == NODE_SUGGESTED -> suggestedStations().size
         parentId == NODE_RECENT -> repo.recent().size
         parentId == NODE_GENRES -> repo.genres().size
         parentId.startsWith(NODE_GENRE_PREFIX) ->
@@ -1068,7 +1091,11 @@ class RadioService : MediaLibraryService() {
             VehicleDiagnosticManager.recordRoot(
                 this@RadioService,
                 browser.packageName,
-                params?.extras
+                Bundle().apply {
+                    params?.extras?.let { putAll(it) }
+                    putBoolean("twinsen.isSuggested", params?.isSuggested == true)
+                    putBoolean("twinsen.isRecent", params?.isRecent == true)
+                }
             )
             Log.i(
                 TAG,
@@ -1076,6 +1103,9 @@ class RadioService : MediaLibraryService() {
                     "isRecent=${params?.isRecent}, isSuggested=${params?.isSuggested}, " +
                     "ostatnio sluchane=${repo.recent().size}"
             )
+            if (params?.isSuggested == true) {
+                return Futures.immediateFuture(LibraryResult.ofItem(suggestedRoot(), params))
+            }
             // The system (and the head unit) asks separately for the "resume"
             // root - in that case it expects a short recently-played list, not the whole tree.
             if (params?.isRecent == true) {
@@ -1124,6 +1154,20 @@ class RadioService : MediaLibraryService() {
             )
 
             val children: List<MediaItem> = when {
+                // Give recommendations real titles without restoring labels in the grid.
+                parentId == NODE_SUGGESTED -> {
+                    val items = suggestedStations()
+                    val offset = page.toLong() * pageSize
+                    if (page < 0 || pageSize <= 0 || offset >= items.size) emptyList()
+                    else items.drop(offset.toInt()).take(pageSize).map { station ->
+                        MediaItem.Builder()
+                            .setMediaId(station.mediaId)
+                            .setMediaMetadata(metadata.forBrowseItem(station).buildUpon()
+                                .setTitle(station.name)
+                                .build())
+                            .build()
+                    }
+                }
                 // Android Auto home: favourite stations immediately, plus one
                 // secondary entry giving access to the complete station list.
                 parentId == NODE_ROOT ->
@@ -1239,6 +1283,7 @@ class RadioService : MediaLibraryService() {
             mediaId: String
         ): ListenableFuture<LibraryResult<MediaItem>> {
             val node = when (mediaId) {
+                NODE_SUGGESTED -> suggestedRoot()
                 NODE_ROOT -> browseNode(
                     NODE_ROOT,
                     getString(net.mspanc.twinsenradio.R.string.root_title),
@@ -1545,10 +1590,11 @@ class RadioService : MediaLibraryService() {
         const val NODE_ROOT = "/"
         const val NODE_FAVOURITES = "/fav"
         const val NODE_ALL = "/all"
+        private const val NODE_SUGGESTED = "/suggested"
         const val NODE_RECENT = "/recent"
         const val NODE_GENRES = "/genres"
         const val NODE_GENRE_PREFIX = "/genre/"
 
-        private val BROWSE_NODES = listOf(NODE_FAVOURITES, NODE_ALL, NODE_RECENT, NODE_GENRES)
+        private val BROWSE_NODES = listOf(NODE_FAVOURITES, NODE_ALL, NODE_RECENT, NODE_SUGGESTED, NODE_GENRES)
     }
 }
