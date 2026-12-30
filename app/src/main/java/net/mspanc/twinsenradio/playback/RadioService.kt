@@ -1154,7 +1154,7 @@ class RadioService : MediaLibraryService() {
             )
 
             val children: List<MediaItem> = when {
-                // Give recommendations real titles without restoring labels in the grid.
+                // Keep recommendations separate from the main browse tree.
                 parentId == NODE_SUGGESTED -> {
                     val items = suggestedStations()
                     val offset = page.toLong() * pageSize
